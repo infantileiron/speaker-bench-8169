@@ -1,0 +1,9 @@
+{
+  "command": "withdraw_consent",
+  "expected_generation": 1,
+  "payload": {
+    "speaker": "SP-01",
+    "revision": 1,
+    "notice": "CN-9"
+  }
+}
