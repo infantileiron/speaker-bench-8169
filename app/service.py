@@ -1,4 +1,4 @@
-from app import deltas, feedback, inventory, journal, observability, policies, release_checks, releases
+from app import deltas, effectiveness, feedback, inventory, journal, observability, policies, release_checks, releases
 from app.access import Actor
 from app.db import Store
 from app.domain.contracts import COMMANDS, DEMOS, OTHER_POLICY, POLICY, PROFILE, RECORDS
@@ -70,6 +70,49 @@ class CatalogService:
         actor.require("audit")
         with self.store.transaction() as db:
             return observability.measurements(db, generation)
+
+    # -- 发布成效对照（旧版/新版嘉宾名单选用率与今晚试排决定） ----------
+    def effectiveness_report(self, actor=None):
+        if actor is not None:
+            actor.require("search")
+        with self.store.transaction() as db:
+            return effectiveness.build_report(db)
+
+    # 语义别名：对照 / 成效对照。
+    comparison = effectiveness_report
+    compare = effectiveness_report
+    effectiveness = effectiveness_report
+    comparison_report = effectiveness_report
+    release_comparison = effectiveness_report
+    get_effectiveness = effectiveness_report
+
+    def seed_effectiveness(self, actor=None, scenario="handover"):
+        if scenario not in ("handover", effectiveness.HANDOVER_SCENARIO):
+            raise BusinessError(f"Unknown effectiveness scenario: {scenario}")
+        with self.store.transaction(write=True) as db:
+            return effectiveness.seed_handover(db)
+
+    def seed_comparison(self, actor=None, scenario="handover"):
+        return self.seed_effectiveness(actor, scenario)
+
+    def record_effectiveness_reply(self, actor, payload, key=None):
+        return self.deliver_effectiveness_reply(actor, payload, key)
+
+    def add_effectiveness_reply(self, actor, payload, key=None):
+        return self.deliver_effectiveness_reply(actor, payload, key)
+
+    def deliver_effectiveness_reply(self, actor, payload, key=None):
+        actor.require("feedback")
+        body = object_value(payload)
+        with self.store.transaction(write=True) as db:
+            def apply():
+                result = effectiveness.record_reply(db, body, actor.name)
+                journal.append(db, actor.name, "effectiveness-reply", None,
+                               {"result": {name: value for name, value in result.items()}})
+                return result
+            if key:
+                return journal.once(db, actor.name, key, "effectiveness-reply", body, apply)
+            return apply()
 
     def add_feedback(self, actor, payload):
         actor.require("feedback")

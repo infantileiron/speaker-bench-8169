@@ -28,6 +28,14 @@ def stop_server(_signum, _frame):
 
 def command_handler(args, service, actor):
     command = args.command
+    command = {
+        "effectiveness": "compare",
+        "comparison": "compare",
+        "comparison-seed": "effectiveness-seed",
+        "seed-effectiveness": "effectiveness-seed",
+        "compare-reply": "effectiveness-reply",
+        "effectiveness_reply": "effectiveness-reply",
+    }.get(command, command)
     if command == "serve":
         tokens = from_environment()
         if args.seed:
@@ -51,6 +59,15 @@ def command_handler(args, service, actor):
         return {"events": service.events(actor, args.after)}
     if command == "measurements":
         return service.measurements(actor, args.generation)
+    if command == "compare":
+        if getattr(args, "seed_handover", False):
+            service.seed_effectiveness(actor)
+        return service.effectiveness_report(actor)
+    if command == "effectiveness-seed":
+        return service.seed_effectiveness(actor, args.scenario)
+    if command == "effectiveness-reply":
+        body = input_file(args.input)
+        return service.deliver_effectiveness_reply(actor, body, args.key)
     body = input_file(args.input)
     if command == "search":
         return service.search(actor, body, args.observe)

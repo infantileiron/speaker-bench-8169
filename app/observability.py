@@ -45,6 +45,16 @@ def _rate(numerator, denominator):
     return round(numerator / denominator, 6) if denominator else None
 
 
+def _rate_delta(numerator_current, denominator_current,
+                numerator_previous, denominator_previous):
+    # 必须用未舍入的比率相减后再保留六位小数；先把两个比率各自舍入到六位
+    # 再相减，会把 1/1023 与 1/1022 这种真实增减（约 0.000000956）误写成 0。
+    if not denominator_current or not denominator_previous:
+        return None
+    return round(numerator_current / denominator_current
+                 - numerator_previous / denominator_previous, 6)
+
+
 def _summarize(db, release):
     generation = release["generation"]
     exposure_items = _observed_items(db, generation)
@@ -55,6 +65,7 @@ def _summarize(db, release):
     return {"generation": generation, "impressions": impressions, "events": dict(counts),
             "exposures": sum(map(len, exposure_items.values())), "nonempty_impressions": nonempty,
             "distinct_exposed_items": distinct,
+            "event_responder_counts": {event: len(responders[event]) for event in sorted(feedback.EVENTS)},
             "event_impression_rates": {event: _rate(len(responders[event]), nonempty)
                                        for event in sorted(feedback.EVENTS)},
             "empty_result_rate": _rate(impressions - nonempty, impressions)}
@@ -62,14 +73,21 @@ def _summarize(db, release):
 
 def _delta(current, previous):
     old_rates, new_rates = previous["event_impression_rates"], current["event_impression_rates"]
+    old_responders = previous.get("event_responder_counts", {})
+    new_responders = current.get("event_responder_counts", {})
     return {
         "impressions": current["impressions"] - previous["impressions"],
         "exposures": current["exposures"] - previous["exposures"],
         "events": {event: current["events"].get(event, 0) - previous["events"].get(event, 0)
                    for event in sorted(feedback.EVENTS)},
-        "event_impression_rates": {event: (round(new - old_rates[event], 6)
-                                           if new is not None and old_rates[event] is not None else None)
-                                   for event, new in new_rates.items()},
+        "event_impression_rates": {event: _rate_delta(
+            new_responders.get(event, 0), current["nonempty_impressions"],
+            old_responders.get(event, 0), previous["nonempty_impressions"])
+            for event in sorted(feedback.EVENTS)},
+        "event_impression_rate_display": {event: (round(new_rates[event] - old_rates[event], 6)
+                                                  if new_rates[event] is not None and old_rates[event] is not None
+                                                  else None)
+                                          for event in sorted(feedback.EVENTS)},
     }
 
 

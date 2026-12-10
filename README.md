@@ -33,6 +33,34 @@ python3 -m unittest
 - 10:10 从可用名单更换首位邀约。
 - 10:15 用当前编组指纹确认一组邀约。
 
+## 发布成效对照（晚班试排决定）
+
+`app/effectiveness.py` 提供旧版/新版嘉宾名单的选用率对照，回答“今晚要不要用新版试排明早活动”。
+
+口径：
+
+- 分母是“查到人选的查询”次数；分子是已答复选用的**查询数**。同一次查询选了两位嘉宾，`effect_choices` 有两行但只计一次选用。
+- 增减 = 新版选用率 − 旧版选用率，用未舍入比率计算后**一次性保留六位小数**（四舍五入）。先把两个比率各自舍入到六位再相减，会把 `1/1022 − 1/1023`（真值约 `0.000000956`）错写成 `0.000000`。
+- 决定规则：新版严格高于旧版才 `trial`（试排）；持平或下降为 `stop`（停排）。试排一开排即占用一次场地费。
+- 尚有未回话查询时，决定为 `provisional`，报告 `decision.flip` 给出每笔未回话查询答复选用/放弃后的投影，标明哪笔回话可能翻转决定；全部回话后决定转为 `final`。
+- 每份报告在单个只读事务内聚合，次数、增减与决定来自同一快照；回复写入以 `(版本, 查询, 嘉宾)` 主键和幂等键去重，值班台重试两次不会重复计数。
+
+复现交班场景（旧版 1023 次查询：1 次已确认选用、1021 次放弃、1 笔未回话；新版 1022 次：1 次选用、1021 次放弃）：
+
+```sh
+export CATALOG_DB=data/effectiveness.sqlite3
+python3 -m app compare --seed-handover            # 初始对照：增减 +0.000001，临时决定 trial，flip_risk=true
+python3 -m app effectiveness-seed                 # 等价的显式播种（幂等）
+printf '%s' '{"version":"old","query_id":"old-open-0001","event":"selected","guests":["old-recommended-guest-pending-0001"]}' > /tmp/late.json
+python3 -m app --role viewer --actor duty-desk effectiveness-reply /tmp/late.json --key late-old-0001
+python3 -m app --role viewer --actor duty-desk effectiveness-reply /tmp/late.json --key late-old-0001   # 没收到确认的重试
+python3 -m app compare                            # 旧版选用 2、新版 1，增减 -0.000977，最终决定 stop
+python3 -m app.effectiveness                      # 不落盘的一体化场景演示（含三次重试）
+python3 -m unittest tests.test_effectiveness_acceptance   # 17 项验收：口径、去重、倍乘不变、4×12 并发 p95≤120ms
+```
+
+HTTP 接口见 [HTTP 字段](docs/http.md) 的“发布成效对照”表。
+
 ## HTTP 服务
 
 通过环境变量传入三枚不同、长度至少 24 位的 ASCII 令牌。
@@ -66,6 +94,8 @@ app/                  Python 应用入口、命令和 HTTP 服务
   mutations.py        在同一事务内执行领域操作和重新发布
   feedback.py        曝光与反馈登记
   journal.py         幂等回执和审计事件
+  effectiveness.py   发布成效对照：选用率六位增减、试排决定与未回话翻转投影
+  comparison.py       effectiveness 的备用导入路径（同名转出）
   domain/            本业务查询、写入规则与演示数据
     contracts.py    项目约定、演示数据和可用操作
     engine.py       在线检索、推荐或答案选择
